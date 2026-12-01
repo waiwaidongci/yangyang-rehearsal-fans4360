@@ -53,12 +53,33 @@ curl --fail http://127.0.0.1:18244/api/auth/login \
 
 调优字段为 `lags`。可查阅 `backend/src/domain/algorithm.py` 中的拟合、指标和导出字段。`fixture.py` 固定模拟数据随机种子，作业保存输入哈希及算法参数。演示数据用于验证代码和交接流程，门槛为该模拟团队的验收设置。
 
+## 预测准确率台账
+
+设备岗用台账回答“风量预测比沿用旧读数准多少”：每个日期时段（格）在实测入账后，用同一实测分别计算预测与发布时上周期同格读数（前一自然日同时段）的绝对误差，按月汇总出 `forecast_mae`、`baseline_mae` 与 `improvement`。规则由 `/api/workflow` 的 `accuracy_ledger` 节与 `backend/src/domain/accuracy.py` 固定：
+
+1. 同一日期时段可发布多版预测；实测入账前已有签收的按首签版评分，其余按实测前最后发布版。签收与实测并发时按入账先后判定（每格事件在数据库内串行入账）。
+2. 每格只计一次样本。发布预测时快照当时的上周期同格实测作为沿用基线，此后该实测被更正也不回改。
+3. 更正实测时，未封账的月报重算；已封的照原数回读，两项误差的增减记到首个未封账月且不加样本数。样本所属月已封账的迟到首报同样记入首个未封账月（计样本数）。
+4. 写接口均支持 `Idempotency-Key`，重试返回首次入账结果，不重复入账；同键不同载荷返回 409。
+
+| 接口 | 角色 | 说明 |
+|---|---|---|
+| `POST /api/forecast-versions` | analyst | 发布一版预测；要求上周期同格实测已入账，否则 422 |
+| `POST /api/forecast-versions/{id}/sign` | analyst | 签收该版预测（每版只签一次） |
+| `POST /api/actual-readings` | analyst | 实测首报入账并评分；无预测版本的格只记实测不计样本 |
+| `POST /api/actual-readings/corrections` | analyst | 更正已入账实测并按规则重算或记账 |
+| `GET /api/forecast-versions?cell_date=&slot=` | 任意登录 | 查看该格各版预测与签收次序 |
+| `GET /api/actual-readings/{date}/{slot}` | 任意登录 | 查看该格实测、评分版本与两项误差 |
+| `GET /api/accuracy/months[/{month}]` | 任意登录 | 月报：样本数、两项误差合计与均值、调整项、封账状态 |
+| `POST /api/accuracy/months/{month}/seal` | reviewer | 封账该月（幂等）；封账后该月数字不再变动 |
+
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
-- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
+- `backend/src/domain/` 定义观测、算法、复核门槛和样本；`accuracy.py` 固定准确率台账的评分规则。
+- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询；`ledger.*` 承载台账。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
 - `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
+- `backend/tests/` 覆盖台账规则与接口（`python3 -m pytest tests/`）。
 
 本地开发可在宿主机运行 Python 3.11。安装 `backend/requirements.txt` 并设置 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET` 后，在 `backend/` 执行 `uvicorn src.app:app` 及 `python -m src.worker`。也可以直接通过 Compose 验证完整工作流。
 

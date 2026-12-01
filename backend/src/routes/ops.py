@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 
 from src.cache import client
 from src.database import pool
-from src.domain import contract, decision
+from src.domain import accuracy, contract, decision
 from src.enums import Role
 from src.models import audit
 from src.principal import require
@@ -30,6 +30,19 @@ def workflow():
         "observation": contract.Observation.model_json_schema(),
         "parameters": contract.Parameters.model_json_schema(),
         "handoff_rule": decision.RULE,
+        "accuracy_ledger": {
+            "purpose": "按同一实测分别考核预测与沿用旧读数(发布时上周期同格读数)的绝对误差,按月汇总",
+            "rules": accuracy.RULES,
+            "cycle_days": accuracy.CYCLE_DAYS,
+            "endpoints": {
+                "publish": "POST /api/forecast-versions",
+                "sign": "POST /api/forecast-versions/{id}/sign",
+                "enter": "POST /api/actual-readings",
+                "correct": "POST /api/actual-readings/corrections",
+                "months": "GET /api/accuracy/months",
+                "seal": "POST /api/accuracy/months/{month}/seal",
+            },
+        },
     }
 
 
